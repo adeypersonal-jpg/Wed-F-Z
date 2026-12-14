@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { UploadCloud, X, Loader2, ImagePlus, CheckCircle } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +33,7 @@ export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onR
   const anyError = uploads.some((u) => u.status === "error");
 
   async function uploadFile(file: File) {
+    if (hasActiveUpload) return;
     const uploadId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setUploads((prev) => [...prev, { id: uploadId, file, status: "uploading" }]);
 
@@ -41,12 +43,19 @@ export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onR
       formData.append("kind", kind);
       const res = await fetch("/api/admin/upload", { method: "POST", body: formData });
       const body = await res.json().catch(() => ({}));
+
       if (!res.ok) {
-        throw new Error(body.error || "Upload gagal. Coba lagi.");
+        const message = body.error || "Upload gagal. Coba lagi.";
+        setUploads((prev) => prev.map((u) => (u.id === uploadId ? { ...u, status: "error", error: message } : u)));
+        throw new Error(message);
       }
+
       if (!body.url) {
-        throw new Error("Respons server tidak lengkap.");
+        const message = "Respons server tidak lengkap.";
+        setUploads((prev) => prev.map((u) => (u.id === uploadId ? { ...u, status: "error", error: message } : u)));
+        throw new Error(message);
       }
+
       setUploads((prev) => prev.map((u) => (u.id === uploadId ? { ...u, status: "success" } : u)));
       onUploaded(body.url);
     } catch (err) {
@@ -59,13 +68,19 @@ export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onR
     if (!currentUrl) return;
     if (!window.confirm("Hapus foto ini?")) return;
     try {
-      await fetch("/api/admin/upload", {
+      const res = await fetch("/api/admin/upload", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: currentUrl }),
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error || "Gagal menghapus foto.");
+        return;
+      }
     } catch {
-      // best effort — still clear local state
+      toast.error("Tidak dapat terhubung ke server.");
+      return;
     }
     onRemoved?.(currentUrl);
   }
@@ -99,8 +114,10 @@ export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onR
 
       {currentUrl ? (
         <motion.div
-          initial={{ opacity: 0, scale: 0.98 }}
-          animate={{ opacity: 1, scale: 1 }}
+          key={currentUrl}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.2 }}
           className="group relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-border-light bg-creamy-oat-dark"
         >
           <Image src={currentUrl} alt={label} fill className="object-cover" unoptimized />

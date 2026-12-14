@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -76,22 +76,34 @@ export default function AdminDashboardPage() {
     router.replace("/admin");
   }
 
+  const galleryReloadRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const debouncedLoadData = useCallback(() => {
+    if (galleryReloadRef.current) clearTimeout(galleryReloadRef.current);
+    galleryReloadRef.current = setTimeout(() => loadData(), 400);
+  }, [loadData]);
+
   async function handlePhotoUploaded(url: string, field: "cover_photo_url" | "bride_photo_url" | "groom_photo_url") {
     if (!data?.weddingData) return;
+    const previous = data;
+    const updated = { ...data.weddingData, [field]: url };
+    // Update optimistically so the preview swaps instantly instead of waiting for the PUT round-trip.
+    setData({ ...data, weddingData: updated });
     try {
       const res = await fetch("/api/admin/data", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data.weddingData, [field]: url }),
+        body: JSON.stringify(updated),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
+        setData(previous);
         toast.error(body.error || "Foto terunggah, tetapi gagal memperbarui data.");
         return;
       }
       toast.success("Foto berhasil diperbarui.");
       await loadData();
     } catch {
+      setData(previous);
       toast.error("Tidak dapat terhubung ke server.");
     }
   }
@@ -278,7 +290,7 @@ export default function AdminDashboardPage() {
                     label="Tambah Foto Galeri"
                     kind="gallery"
                     multiple
-                    onUploaded={async () => loadData()}
+                    onUploaded={async () => debouncedLoadData()}
                   />
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     {data.galleryImages.map((img) => (

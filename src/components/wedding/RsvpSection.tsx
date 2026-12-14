@@ -34,6 +34,7 @@ export function RsvpSection({ weddingId, guestName }: RsvpSectionProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(true);
 
   const {
@@ -77,36 +78,39 @@ export function RsvpSection({ weddingId, guestName }: RsvpSectionProps) {
   };
 
   const onSubmit = async (formData: RsvpFormData) => {
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return;
-    const { createClient } = await import("@/lib/supabase/client");
-    const supabase = createClient();
     setIsSubmitting(true);
-
-    const { data, error } = await supabase
-      .from("rsvp")
-      .insert([
-        {
-          name: formData.name,
+    setSubmitError(null);
+    try {
+      const res = await fetch("/api/rsvp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: formData.name.trim(),
           attendance: formData.attendance,
           guest_count: formData.guest_count,
-          message: formData.message,
-        },
-      ])
-      .select()
-      .single();
-
-    if (!error && data) {
-      setRsvps([data as Rsvp, ...rsvps]);
+          message: formData.message.trim(),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.error || "Gagal mengirim ucapan.");
+      }
+      const data = (await res.json()) as Rsvp;
+      setRsvps((prev) => [data, ...prev]);
       setSubmitSuccess(true);
       reset();
       setTimeout(() => {
         setSubmitSuccess(false);
         setShowForm(false);
       }, 3000);
-      // Fetch again to ensure order
       fetchRsvps();
+    } catch {
+      setSubmitError(
+        "Maaf, ucapan belum bisa terkirim saat ini. Silakan coba lagi beberapa saat."
+      );
+    } finally {
+      setIsSubmitting(false);
     }
-    setIsSubmitting(false);
   };
 
   const formatDate = (dateString: string) => {
@@ -270,6 +274,12 @@ export function RsvpSection({ weddingId, guestName }: RsvpSectionProps) {
                       >
                         {isSubmitting ? "Mengirim..." : "Kirim Konfirmasi & Ucapan"}
                       </Button>
+
+                      {submitError && (
+                        <p className="text-sm text-error text-center" role="alert">
+                          {submitError}
+                        </p>
+                      )}
                     </form>
                   )}
                 </CardContent>

@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { UploadCloud, X, Loader2, ImagePlus } from "lucide-react";
+import { UploadCloud, X, Loader2, ImagePlus, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 
@@ -16,15 +16,25 @@ interface PhotoUploadProps {
   onRemoved?: (url: string) => void;
 }
 
+interface UploadStatus {
+  id: string;
+  file: File;
+  status: "pending" | "uploading" | "success" | "error";
+  error?: string;
+}
+
 export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onRemoved }: PhotoUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState("");
+  const [uploads, setUploads] = useState<UploadStatus[]>([]);
+
+  const hasActiveUpload = uploads.some((u) => u.status === "uploading");
+  const anyError = uploads.some((u) => u.status === "error");
 
   async function uploadFile(file: File) {
-    setError("");
-    setUploading(true);
+    const uploadId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setUploads((prev) => [...prev, { id: uploadId, file, status: "uploading" }]);
+
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -32,14 +42,16 @@ export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onR
       const res = await fetch("/api/admin/upload", { method: "POST", body: formData });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(body.error || "Upload gagal. Coba lagi.");
-        return;
+        throw new Error(body.error || "Upload gagal. Coba lagi.");
       }
+      if (!body.url) {
+        throw new Error("Respons server tidak lengkap.");
+      }
+      setUploads((prev) => prev.map((u) => (u.id === uploadId ? { ...u, status: "success" } : u)));
       onUploaded(body.url);
-    } catch {
-      setError("Tidak dapat terhubung ke server.");
-    } finally {
-      setUploading(false);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Tidak dapat terhubung ke server.";
+      setUploads((prev) => prev.map((u) => (u.id === uploadId ? { ...u, status: "error", error: message } : u)));
     }
   }
 
@@ -64,6 +76,22 @@ export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onR
     const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
     files.forEach(uploadFile);
   }
+
+  function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    files.forEach(uploadFile);
+    e.target.value = "";
+  }
+
+  // Clean up finished uploads from the list after a moment
+  const hasFinished = uploads.some((u) => u.status === "success" || u.status === "error");
+  useEffect(() => {
+    if (!hasFinished || hasActiveUpload) return;
+    const t = setTimeout(() => {
+      setUploads((prev) => prev.filter((u) => u.status === "uploading" || u.status === "pending"));
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [hasFinished, hasActiveUpload]);
 
   return (
     <div className="space-y-3">
@@ -99,28 +127,48 @@ export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onR
           onDrop={handleDrop}
           className={cn(
             "flex aspect-[4/3] w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed bg-creamy-oat px-4 text-center transition-colors",
-            dragOver ? "border-matcha-sage bg-matcha-sage/10" : "border-border-medium hover:border-matcha-sage/60"
+            dragOver ? "border-matcha-sage bg-matcha-sage/10" : "border-border-medium hover:border-matcha-sage/60",
+            hasActiveUpload && "opacity-50 pointer-events-none"
           )}
         >
-          {uploading ? (
+          {hasActiveUpload ? (
             <Loader2 className="h-8 w-8 animate-spin text-matcha-sage" />
           ) : (
             <UploadCloud className="h-8 w-8 text-matcha-sage" />
           )}
           <p className="text-sm font-medium text-text-primary">
-            {uploading ? "Mengunggah foto..." : "Seret & letakkan foto di sini"}
+            {hasActiveUpload ? "Mengunggah foto..." : "Seret & letakkan foto di sini"}
           </p>
           <p className="text-xs text-text-muted">atau klik untuk memilih dari perangkat (maks. 8 MB)</p>
         </div>
       )}
 
       {currentUrl && (
-        <Button type="button" variant="secondary" size="sm" onClick={() => inputRef.current?.click()}>
+        <Button type="button" variant="secondary" size="sm" onClick={() => inputRef.current?.click()} disabled={hasActiveUpload}>
           <ImagePlus className="h-4 w-4" /> Ganti Foto
         </Button>
       )}
 
-      {error && <p className="text-sm text-error">{error}</p>}
+      {/* Per-file upload status */}
+      {uploads.length > 0 && (
+        <div className="space-y-1.5" role="status" aria-live="polite">
+          {uploads.map((u) => (
+            <div key={u.id} className="flex items-center gap-2 text-xs">
+              {u.status === "uploading" && <Loader2 className="h-3.5 w-3.5 animate-spin text-matcha-sage" />}
+              {u.status === "success" && <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />}
+              {u.status === "error" && <X className="h-3.5 w-3.5 text-error" />}
+              <span className="truncate flex-1 text-text-secondary">{u.file.name}</span>
+              {u.status === "error" && <span className="text-error">{u.error}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {anyError && !hasActiveUpload && (
+        <p className="text-sm text-error">
+          Beberapa file gagal diunggah. Coba unggah ulang file yang error.
+        </p>
+      )}
 
       <input
         ref={inputRef}
@@ -128,11 +176,8 @@ export function PhotoUpload({ label, currentUrl, kind, multiple, onUploaded, onR
         accept="image/*"
         multiple={multiple}
         className="hidden"
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          files.forEach(uploadFile);
-          e.target.value = "";
-        }}
+        onChange={handleFileSelect}
+        disabled={hasActiveUpload}
       />
     </div>
   );

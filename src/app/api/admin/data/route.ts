@@ -17,7 +17,12 @@ export async function GET() {
 
   const [weddingRes, galleryRes, giftsRes, addressesRes, rsvpRes, guestLinksRes] =
     await Promise.all([
-      supabase.from("wedding_data").select("*").limit(1).maybeSingle(),
+      supabase
+        .from("wedding_data")
+        .select("*")
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle(),
       supabase.from("gallery_images").select("*").order("display_order", { ascending: true }),
       supabase.from("gift_accounts").select("*").order("display_order", { ascending: true }),
       supabase.from("shipping_addresses").select("*"),

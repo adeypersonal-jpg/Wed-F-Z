@@ -126,7 +126,9 @@ export async function getWeddingData(): Promise<WeddingData> {
     const { data, error } = await supabase
       .from("wedding_data")
       .select("*")
-      .single();
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
 
     if (error || !data) {
       return defaultWeddingData;
